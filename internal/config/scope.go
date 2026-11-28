@@ -34,6 +34,9 @@ type Scope struct {
 	Paths Paths
 	// Channels are the channel names fleet serves.
 	Channels Channels
+	// DMUsers maps Slack user IDs to canonical usernames for direct-message
+	// workspaces (`dm-<slug>`).
+	DMUsers map[string]string
 	// Watch is when `fleet watch` acts on the scope's threads and its
 	// cross-repo jobs.
 	Watch Watch
@@ -128,6 +131,7 @@ type scopeFile struct {
 		InitiativePrefix  *string `json:"initiative_prefix"`
 		GeneralInitiative *string `json:"general_initiative"`
 	} `json:"channels"`
+	DMUsers map[string]string      `json:"dm_users"`
 	Watch   *scopeWatchFile        `json:"watch"`
 	Prompts map[string]*promptFile `json:"prompts"`
 	Models  *modelsFile            `json:"models"`
@@ -305,7 +309,33 @@ func (f *scopeFile) sections(t *Scope) error {
 		}
 		t.UnblockProject = f.Unblock.Project
 	}
+	var err error
+	if t.DMUsers, err = parseDMUsers(f.DMUsers); err != nil {
+		return err
+	}
 	return f.resources(t)
+}
+
+var dmUserSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// parseDMUsers validates `dm_users` entries and returns a defensive copy (or
+// nil when empty). Keys must be non-empty; values must be safe single-component
+// directory slugs (`^[a-z0-9][a-z0-9-]*$`).
+func parseDMUsers(raw map[string]string) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		if k == "" {
+			return nil, errors.New("dm_users: user key must not be empty")
+		}
+		if !dmUserSlug.MatchString(v) {
+			return nil, errors.New("dm_users." + k + ": must match ^[a-z0-9][a-z0-9-]*$")
+		}
+		out[k] = v
+	}
+	return out, nil
 }
 
 // resources sets the `resources` keys that are given; the section, when

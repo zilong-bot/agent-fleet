@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,16 @@ import (
 // fetchTimeout bounds `git fetch` in a start: a hung remote must not hold
 // up the hook, which has the agent to start after it.
 var fetchTimeout = 30 * time.Second
+
+// syncCheckoutIfReady calls syncCheckout on `dir`, except that a
+// direct-message workspace (`dm` true) without a `.git` entry is not a git
+// checkout and is left unsynced without a warning.
+func syncCheckoutIfReady(dir string, dm bool) string {
+	if dm && !exists(filepath.Join(dir, ".git")) {
+		return ""
+	}
+	return syncCheckout(dir)
+}
 
 // syncCheckout fast-forwards the main checkout `dir` to origin, as a
 // person would before working in it: `git fetch origin`, then, when the

@@ -672,6 +672,22 @@ func (u *workers) startHelper(e config.Entry, row stopRow, screen string) error 
 	return nil
 }
 
+// stopChannel is the channel mapping of the stopped agent `row`, or "" when
+// none is recorded.
+func (u *workers) stopChannel(row stopRow) (string, error) {
+	if row.Role == "thread" {
+		return threadMapping(u.conn, row.Thread)
+	}
+	if row.Job == "" {
+		return "", nil
+	}
+	job, err := openJob(u.conn, row.Job)
+	if err != nil || job == nil {
+		return "", err
+	}
+	return jobChannel(u.conn, u.cfg, job.HomeThread, job.Repo, job.LeadCwd)
+}
+
 // screenMessage is the identity, the subject and the first message of the
 // `unblock` watch's worker for the stopped agent `row`, with the ticket
 // `issue` ("" for none): the worker text `role`, the questions earlier
@@ -679,8 +695,12 @@ func (u *workers) startHelper(e config.Entry, row stopRow, screen string) error 
 // prompt.
 func (u *workers) screenMessage(e config.Entry, role, prompt *promptText, row stopRow, screen, issue string) (
 	*identity.Identity, workerSubject, string, error) {
+	channel, err := u.stopChannel(row)
+	if err != nil {
+		return nil, workerSubject{}, "", err
+	}
 	names := screenWorkers(row.ID)
-	id := u.workerID(names[0], issue)
+	id := u.workerID(names[0], issue, channel)
 	s := workerSubject{Watch: e.Name, Key: strconv.FormatInt(row.ID, 10), Job: row.Job, Agent: row.Name}
 	body, err := u.workerMessage(role, prompt, id, s, screenSubject(row, screen, issue), names)
 	return id, s, body, err

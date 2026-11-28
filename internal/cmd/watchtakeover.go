@@ -396,9 +396,11 @@ func (r *watchRun) takeoverPlan(a *eventAgent, x modelAction) (*takeover, action
 		return nil, actionDetail{"herdr does not have one workspace labelled " + a.job,
 			"herdr 里 label 为 " + a.job + " 的 workspace 不是正好一个"}
 	}
-	t := &takeover{workspace: workspaces[0], label: "lead", model: nullable(a.model), effort: nullable(a.effort),
-		id: &identity.Identity{Agent: a.name, Role: role, Parent: a.parent, Scope: r.scope, Job: a.job, Issue: a.issue,
-			Scratch: jobScratch(r.cfg, job.Repo, job.LeadCwd)}}
+	id, reason := r.takeoverID(a, role, job)
+	if reason.en != "" {
+		return nil, reason
+	}
+	t := &takeover{workspace: workspaces[0], label: "lead", model: nullable(a.model), effort: nullable(a.effort), id: id}
 	events, err := r.recentEvents(a.id)
 	if err != nil {
 		why := firstLine(err.Error())
@@ -431,6 +433,17 @@ func (r *watchRun) takeoverPlan(a *eventAgent, x modelAction) (*takeover, action
 	t.body = prompt.fill(roleSlots(r.cfg, t.id, a.cwd, job.Repo, job.LeadCwd, cfg.MaxAgentsPerJob, issue,
 		job.ParentIssue)) + noteSection(append(notes, lightNote(a.light))...) + section + taskSection(issue.URL, task)
 	return t, actionDetail{}
+}
+
+// takeoverID builds the replacement session's identity, including FLEET_CHANNEL.
+func (r *watchRun) takeoverID(a *eventAgent, role identity.Role, job *jobRow) (*identity.Identity, actionDetail) {
+	channel, err := jobChannel(r.conn, r.cfg, job.HomeThread, job.Repo, job.LeadCwd)
+	if err != nil {
+		why := firstLine(err.Error())
+		return nil, actionDetail{"its job's channel cannot be read: " + why, "读不了它的 job 的 channel：" + why}
+	}
+	return &identity.Identity{Agent: a.name, Role: role, Parent: a.parent, Scope: r.scope, Job: a.job, Issue: a.issue,
+		Channel: channel, Scratch: jobScratch(r.cfg, job.Repo, job.LeadCwd)}, actionDetail{}
 }
 
 // nullable is a recorded --model or --effort: nil when none was passed.

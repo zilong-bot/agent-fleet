@@ -328,6 +328,11 @@ func Spawn(h *herdr.Herdr, args SpawnArgs) (exit.Code, error) {
 		return c.linearFailed(conn, err, issue.Identifier, created, hint)
 	}
 	c.id.Issue = issue.Identifier
+	channel, err := jobChannel(conn, c.sc, c.job.HomeThread, c.job.Repo, c.job.LeadCwd)
+	if err != nil {
+		return startFailed(c.id.Agent, err, 0, created, hint)
+	}
+	c.id.Channel = channel
 	c.id.Scratch = jobScratch(c.sc, c.job.Repo, c.job.LeadCwd)
 	place, err := CreateTab(h, c.workspace, args.Name, c.cwd, c.id)
 	if err != nil {

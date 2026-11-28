@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -748,5 +749,53 @@ func TestAVersion24LedgerKeepsNoEventForItsMessages(t *testing.T) {
 	if err := conn.QueryRow("SELECT msg_id || ' ' || state || ' ' || (event IS NULL) FROM inbox").Scan(&row); err != nil ||
 		row != "m1 reserved 1" {
 		t.Errorf("row %q (%v), want the version 24 row with no event", row, err)
+	}
+}
+
+func TestLedgerFilesAndFleetDirAreOwnerOnly(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "fleet")
+	path := filepath.Join(dir, "example.db")
+	conn, err := OpenAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkMode := func(target string, want os.FileMode) {
+		t.Helper()
+		info, err := os.Stat(target)
+		if err != nil {
+			t.Fatalf("stat %s: %v", target, err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %04o, want %04o", target, got, want)
+		}
+	}
+	checkMode(dir, 0o700)
+	checkMode(path, 0o600)
+	// Force WAL activity so -wal and -shm exist.
+	if _, err := conn.Exec("INSERT INTO agents (name, role, state, started_at) VALUES ('a-lead', 'lead', 'active', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	// Loosen permissions on the directory, database, and WAL sidecars, then
+	// reopen and verify OpenAt tightens every one of them back.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		if _, err := os.Stat(f); err != nil {
+			t.Fatalf("expected %s to exist: %v", f, err)
+		}
+		if err := os.Chmod(f, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened, err := OpenAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	defer conn.Close()
+	checkMode(dir, 0o700)
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		checkMode(f, 0o600)
 	}
 }

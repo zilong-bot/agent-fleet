@@ -1168,11 +1168,18 @@ func roleSlots(sc *config.Scope, id *identity.Identity, cwd, repo, leadCwd strin
 		agentsMD = fmt.Sprintf("Before anything else, read the rules in %s, and follow them.", repoRules(checkout))
 	} else {
 		root := filepath.Dir(leadCwd)
-		initiative := sc.Channels.InitiativePrefix + filepath.Base(root)
-		repoLine = fmt.Sprintf("The job is cross-repo: it runs inside the checkout of the initiative %s (%s); "+
-			"`<repo>` below is the repo a task names, main checkout %s/<repo>.", initiative, root, checkouts)
-		agentsMD = fmt.Sprintf("Before anything else, read %s (the initiative's charter), then the rules in %s "+
-			"of every repo R the job touches, and follow them.", filepath.Join(root, "AGENTS.md"), repoRules(checkouts+"/<R>"))
+		mapping := crossRepoMapping(sc, root)
+		if isDMMapping(mapping) {
+			repoLine = fmt.Sprintf("The job is cross-repo: it runs inside the direct-message workspace %s (%s); "+
+				"`<repo>` below is the repo a task names, main checkout %s/<repo>.", mapping, root, checkouts)
+			agentsMD = fmt.Sprintf("Before anything else, read %s (where present), then the rules in %s "+
+				"of every repo R the job touches, and follow them.", filepath.Join(root, "AGENTS.md"), repoRules(checkouts+"/<R>"))
+		} else {
+			repoLine = fmt.Sprintf("The job is cross-repo: it runs inside the checkout of the initiative %s (%s); "+
+				"`<repo>` below is the repo a task names, main checkout %s/<repo>.", mapping, root, checkouts)
+			agentsMD = fmt.Sprintf("Before anything else, read %s (the initiative's charter), then the rules in %s "+
+				"of every repo R the job touches, and follow them.", filepath.Join(root, "AGENTS.md"), repoRules(checkouts+"/<R>"))
+		}
 	}
 	slots := map[string]string{"job": id.Job, "scope": id.Scope, "agent": id.Agent, "parent": id.Parent,
 		"lead": id.Parent, "one_task": fmt.Sprintf("one task in the job %s (scope %s), for your lead %s", id.Job, id.Scope,
@@ -1191,11 +1198,11 @@ func repoRules(checkout string) string {
 
 // jobScratch is the directory for the files of a job's agents, their
 // `FLEET_SCRATCH`: `<scratch>/<repo>` for a single-repo job, else
-// `<scratch>/<initiative prefix><I>` for the initiative whose checkout
-// holds the lead's directory `leadCwd`.
+// `<scratch>/dm-<slug>` or `<scratch>/<initiative prefix><I>` for the
+// directory holding the lead's directory `leadCwd`.
 func jobScratch(sc *config.Scope, repo, leadCwd string) string {
 	if repo == "" {
-		repo = sc.Channels.InitiativePrefix + filepath.Base(filepath.Dir(leadCwd))
+		repo = crossRepoMapping(sc, filepath.Dir(leadCwd))
 	}
 	return filepath.Join(sc.Paths.Scratch, repo)
 }

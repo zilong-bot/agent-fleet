@@ -207,21 +207,69 @@ func endRow(conn querier, name string) error {
 	return nil
 }
 
-// generalMapping is the mapping of a direct message to the bot, and of
-// the channel of the same name: the general initiative's.
+// dmPrefix starts the mapping of every per-user direct-message workspace.
+const dmPrefix = "dm-"
+
+// isDMMapping is whether `mapping` is a per-user direct-message workspace
+// (`dm-<slug>`).
+func isDMMapping(mapping string) bool {
+	return strings.HasPrefix(mapping, dmPrefix) && len(mapping) > len(dmPrefix)
+}
+
+// dmSlug turns `raw` into a safe single-component lowercase directory slug:
+// ASCII lower-cased, `[a-z0-9]` kept, runs of other characters collapsed to
+// `-`, trimmed at both ends, and "" when nothing remains.
+func dmSlug(raw string) string {
+	var b strings.Builder
+	dash := true
+	for i := range len(raw) {
+		c := raw[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			b.WriteByte(c)
+			dash = false
+		} else if !dash {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	return strings.TrimRight(b.String(), "-")
+}
+
+// dmMapping resolves the workspace mapping of a direct message from `user`
+// (and optional `userName`): configured `dm_users[user]` first, else
+// sanitized `userName`, else sanitized `user`, else the general initiative.
+func dmMapping(sc *config.Scope, user, userName string) string {
+	if slug := sc.DMUsers[user]; slug != "" {
+		return dmPrefix + slug
+	}
+	if slug := dmSlug(userName); slug != "" {
+		return dmPrefix + slug
+	}
+	if slug := dmSlug(user); slug != "" {
+		return dmPrefix + slug
+	}
+	return generalMapping(sc.Channels)
+}
+
+// generalMapping is the mapping of the general initiative channel, and the
+// fallback for a direct message whose sender has no configured mapping or slug.
 func generalMapping(ch config.Channels) string {
 	return ch.InitiativePrefix + ch.GeneralInitiative
 }
 
-// ChannelMapping is where a message's thread belongs: the general
-// initiative's mapping for a direct message, else the channel's name when
-// it is `<repo prefix><R>` or `<initiative prefix><I>`, else "": fleet
-// serves no other channel.
-func ChannelMapping(ch config.Channels, channelName string, dm bool) string {
+// ChannelMapping is where a message's thread belongs: for a direct message,
+// the sender's per-user DM workspace (`dm-<slug>`, or the general initiative
+// when neither user nor userName yields a slug); else the channel's name when
+// it is `<repo prefix><R>` or `<initiative prefix><I>`, else "": fleet serves
+// no other channel.
+func ChannelMapping(sc *config.Scope, channelName string, dm bool, user, userName string) string {
 	if dm {
-		return generalMapping(ch)
+		return dmMapping(sc, user, userName)
 	}
-	for _, prefix := range []string{ch.RepoPrefix, ch.InitiativePrefix} {
+	for _, prefix := range []string{sc.Channels.RepoPrefix, sc.Channels.InitiativePrefix} {
 		if rest, ok := strings.CutPrefix(channelName, prefix); ok && CheckRepo(rest) == nil {
 			return channelName
 		}
@@ -230,10 +278,12 @@ func ChannelMapping(ch config.Channels, channelName string, dm bool) string {
 }
 
 // MappingDir is the directory a mapping's thread agents run in: the main
-// checkout `<checkouts>/<R>` for a repo's channel, the checkout of the
-// initiative's repo `<initiatives>/<I>` for an initiative's. fleet never
-// makes either.
+// checkout `<checkouts>/<R>` for a repo's channel, `<initiatives>/dm-<slug>`
+// for a direct-message workspace, or `<initiatives>/<I>` for an initiative's.
 func MappingDir(sc *config.Scope, mapping string) string {
+	if isDMMapping(mapping) {
+		return filepath.Join(sc.Paths.Initiatives, mapping)
+	}
 	if rest, ok := strings.CutPrefix(mapping, sc.Channels.InitiativePrefix); ok {
 		return filepath.Join(sc.Paths.Initiatives, rest)
 	}
@@ -242,33 +292,44 @@ func MappingDir(sc *config.Scope, mapping string) string {
 
 // mappingScratch is the directory for the files of a mapping's thread
 // agents, their `FLEET_SCRATCH`, named as a job's: `<scratch>/<R>` for a
-// repo's channel, `<scratch>/<initiative prefix><I>` for an initiative's.
+// repo's channel, `<scratch>/dm-<slug>` for a direct-message workspace, and
+// `<scratch>/<initiative prefix><I>` for an initiative's.
 func mappingScratch(sc *config.Scope, mapping string) string {
-	if strings.HasPrefix(mapping, sc.Channels.InitiativePrefix) {
+	if isDMMapping(mapping) || strings.HasPrefix(mapping, sc.Channels.InitiativePrefix) {
 		return filepath.Join(sc.Paths.Scratch, mapping)
 	}
 	return filepath.Join(sc.Paths.Scratch, strings.TrimPrefix(mapping, sc.Channels.RepoPrefix))
 }
 
 // jobMapping is the channel of a single-repo job's repo, by the checkout
-// its lead runs in: the initiative's channel, whose name is the repo's,
-// for an initiative's repo run in the initiative's checkout (as `fleet
-// worktree` finds it); else the repo's channel `<repo prefix><R>`.
+// its lead runs in: the initiative's or DM workspace's mapping when the repo
+// runs in that checkout under `paths.initiatives`, else `<repo prefix><R>`.
 func jobMapping(sc *config.Scope, repo, checkout string) string {
-	if strings.HasPrefix(repo, sc.Channels.InitiativePrefix) && MappingDir(sc, repo) == checkout {
+	if (isDMMapping(repo) || strings.HasPrefix(repo, sc.Channels.InitiativePrefix)) && MappingDir(sc, repo) == checkout {
 		return repo
 	}
 	return sc.Channels.RepoPrefix + repo
 }
 
 // crossRepoRoot is the directory the cross-repo jobs of a thread put their
-// leads' directories in: the thread's own for an initiative's channel, the
-// general initiative's for a repo's.
+// leads' directories in: the thread's own for an initiative's channel or a
+// direct-message workspace, the general initiative's for a repo's.
 func crossRepoRoot(sc *config.Scope, mapping string) string {
-	if strings.HasPrefix(mapping, sc.Channels.InitiativePrefix) {
+	if isDMMapping(mapping) || strings.HasPrefix(mapping, sc.Channels.InitiativePrefix) {
 		return MappingDir(sc, mapping)
 	}
 	return MappingDir(sc, generalMapping(sc.Channels))
+}
+
+// crossRepoMapping is the mapping of a cross-repo job whose lead runs under
+// `root`: `dm-<slug>` as it is for a direct-message workspace, else
+// `<initiative prefix><base>`.
+func crossRepoMapping(sc *config.Scope, root string) string {
+	base := filepath.Base(root)
+	if isDMMapping(base) {
+		return base
+	}
+	return sc.Channels.InitiativePrefix + base
 }
 
 // tempFile writes `content` to a new file for an atb `--body-file` or
@@ -626,6 +687,7 @@ func (s *threadStart) belong() error {
 	default:
 		s.mapping, s.cwd = s.msg.Mapping, MappingDir(s.cfg, s.msg.Mapping)
 	}
+	s.id.Channel = s.mapping
 	s.id.Scratch = mappingScratch(s.cfg, s.mapping)
 	return nil
 }
@@ -830,6 +892,11 @@ func (s *threadStart) jobKind() string {
 			"(`fleet job start <job> --repo %[1]s ...`), unless the people say it reaches other repos; then it is a "+
 			"cross-repo job (no `--repo`).", repo)
 	}
+	if isDMMapping(s.mapping) {
+		return fmt.Sprintf("This thread belongs to the direct-message workspace %s (charter %s, where present). "+
+			"Decide from the request whether the work touches one repo (`--repo <R>`) or several (a cross-repo job, "+
+			"no `--repo`); when unsure, ask in the thread.", s.mapping, filepath.Join(s.cwd, "AGENTS.md"))
+	}
 	return fmt.Sprintf("This thread belongs to the cross-repo initiative %s; %s is its charter, read it first. "+
 		"Decide from the request whether the work touches one repo (`--repo <R>`) or several (a cross-repo job, "+
 		"no `--repo`); when unsure, ask in the thread.", strings.TrimPrefix(s.mapping, s.cfg.Channels.InitiativePrefix), filepath.Join(s.cwd, "AGENTS.md"))
@@ -998,7 +1065,10 @@ func (s *threadStart) notify(line string) {
 // an agent or watch sent gets an error instead.
 func (s *threadStart) notHere() error {
 	what := "the repo " + strings.TrimPrefix(s.mapping, s.cfg.Channels.RepoPrefix)
-	if strings.HasPrefix(s.mapping, s.cfg.Channels.InitiativePrefix) {
+	switch {
+	case isDMMapping(s.mapping):
+		what = "the direct-message workspace " + s.mapping
+	case strings.HasPrefix(s.mapping, s.cfg.Channels.InitiativePrefix):
 		what = "the repo of " + s.mapping
 	}
 	if s.msg.fromFleet() {

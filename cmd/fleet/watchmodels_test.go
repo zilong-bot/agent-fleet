@@ -239,7 +239,8 @@ func TestTheModelWatchTakesOverWithoutTheConversation(t *testing.T) {
 		t.Errorf("starts %q", starts)
 	}
 	hasAll(t, "the new tab", w.raw("tab-argv"), "--workspace w-j --label w ", "--cwd "+filepath.Join(w.dir, "work"),
-		"FLEET_AGENT=j-w", "FLEET_ROLE=worker", "FLEET_PARENT=j-lead", "FLEET_JOB=j", "FLEET_ISSUE=EX-9")
+		"FLEET_AGENT=j-w", "FLEET_ROLE=worker", "FLEET_PARENT=j-lead", "FLEET_JOB=j", "FLEET_ISSUE=EX-9",
+		"FLEET_CHANNEL=repo-example")
 	if closed := strings.Fields(w.raw("closed")); strings.Join(closed, " ") != "p3" {
 		t.Errorf("closed %q, want the old session's pane p3 alone", closed)
 	}

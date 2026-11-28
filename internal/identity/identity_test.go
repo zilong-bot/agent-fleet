@@ -2,28 +2,46 @@ package identity
 
 import "testing"
 
-func TestTheWorkOrderScopeAndScratchTravelInTheEnvironment(t *testing.T) {
+func TestTheWorkOrderScopeChannelAndScratchTravelInTheEnvironment(t *testing.T) {
 	t.Setenv("FLEET_AGENT", "item-1-a")
 	t.Setenv("FLEET_ROLE", "worker")
 	t.Setenv("FLEET_PARENT", "item-1-lead")
 	t.Setenv("FLEET_JOB", "item-1")
 	t.Setenv("FLEET_ISSUE", "EX-7")
 	t.Setenv("FLEET_SCOPE", "example")
+	t.Setenv("FLEET_CHANNEL", "repo-example-dataset")
 	t.Setenv("FLEET_SCRATCH", "/home/u/scratch/example-dataset")
 	id, err := FromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id.Issue != "EX-7" || id.Scope != "example" || id.Scratch != "/home/u/scratch/example-dataset" {
-		t.Errorf("Issue = %q, Scope = %q, Scratch = %q", id.Issue, id.Scope, id.Scratch)
+	if id.Issue != "EX-7" || id.Scope != "example" || id.Channel != "repo-example-dataset" ||
+		id.Scratch != "/home/u/scratch/example-dataset" {
+		t.Errorf("Issue = %q, Scope = %q, Channel = %q, Scratch = %q", id.Issue, id.Scope, id.Channel, id.Scratch)
 	}
 	pairs := id.EnvPairs()
-	if got := pairs[len(pairs)-2:]; got[0] != [2]string{"FLEET_ISSUE", "EX-7"} ||
-		got[1] != [2]string{"FLEET_SCRATCH", "/home/u/scratch/example-dataset"} {
-		t.Errorf("last pairs = %q, want FLEET_ISSUE=EX-7, FLEET_SCRATCH", got)
+	if got := pairs[len(pairs)-3:]; got[0] != [2]string{"FLEET_ISSUE", "EX-7"} ||
+		got[1] != [2]string{"FLEET_CHANNEL", "repo-example-dataset"} ||
+		got[2] != [2]string{"FLEET_SCRATCH", "/home/u/scratch/example-dataset"} {
+		t.Errorf("last pairs = %q, want FLEET_ISSUE, FLEET_CHANNEL, FLEET_SCRATCH", got)
 	}
 	if pairs[3] != [2]string{"FLEET_SCOPE", "example"} {
 		t.Errorf("scope pair = %q", pairs[3])
+	}
+}
+
+func TestChannelTravelsForAllRoles(t *testing.T) {
+	for _, role := range []Role{Thread, Lead, Worker} {
+		id := &Identity{Agent: "a", Role: role, Scope: "main", Channel: "dm-alice", Thread: "D1/1.0"}
+		found := false
+		for _, pair := range id.EnvPairs() {
+			if pair == ([2]string{"FLEET_CHANNEL", "dm-alice"}) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("role %s: FLEET_CHANNEL=dm-alice missing from %q", role, id.EnvPairs())
+		}
 	}
 }
 

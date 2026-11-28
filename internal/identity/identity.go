@@ -54,8 +54,10 @@ const DefaultScope = "main"
 // agent; `Issue`, the agent's Linear work order (a thread agent's thread
 // ticket), is empty when it has none; `Scope` names the fleet (ledger,
 // config and herdr session) and is never empty; `Thread` is the thread key
-// of a thread agent, empty for the other roles; `Scratch` is the absolute
-// directory for the agent's reports and other files.
+// of a thread agent, empty for the other roles; `Channel` is the channel or
+// direct-message workspace mapping (`repo-<R>`, `x-repo-<I>`, `dm-<slug>`, or
+// empty when none); `Scratch` is the absolute directory for the agent's
+// reports and other files.
 type Identity struct {
 	Agent   string
 	Role    Role
@@ -64,6 +66,7 @@ type Identity struct {
 	Job     string
 	Issue   string
 	Thread  string
+	Channel string
 	Scratch string
 }
 
@@ -132,6 +135,7 @@ func FromEnv() (*Identity, error) {
 		Job:     os.Getenv("FLEET_JOB"),
 		Issue:   os.Getenv("FLEET_ISSUE"),
 		Thread:  os.Getenv("FLEET_THREAD"),
+		Channel: os.Getenv("FLEET_CHANNEL"),
 		Scratch: os.Getenv("FLEET_SCRATCH"),
 	}, nil
 }
@@ -148,6 +152,7 @@ func (id *Identity) EnvPairs() [][2]string {
 		{"FLEET_SCOPE", id.Scope},
 		{"FLEET_JOB", id.Job},
 		{"FLEET_ISSUE", id.Issue},
+		{"FLEET_CHANNEL", id.Channel},
 		{"FLEET_SCRATCH", id.Scratch},
 	}
 	if id.Role == Thread {

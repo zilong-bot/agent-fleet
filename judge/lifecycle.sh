@@ -59,7 +59,7 @@ has "job start: the lead prompt names its identity, cap and ending, then the thr
 lacks "job start: no placeholder left in the lead's first message" "$(received item-1-lead)" "{{"
 lacks "job start: no work order line without Linear" "$(received item-1-lead)" "Work order:"
 check "job start: identity variables in its process" \
-  "${P}AGENT=item-1-lead ${P}ISSUE= ${P}JOB=item-1 ${P}PARENT=thread-1 ${P}ROLE=lead ${P}SCOPE=$SCOPE ${P}SCRATCH=/home/agent/scratch/$R " \
+  "${P}AGENT=item-1-lead ${P}CHANNEL=repo-$R ${P}ISSUE= ${P}JOB=item-1 ${P}PARENT=thread-1 ${P}ROLE=lead ${P}SCOPE=$SCOPE ${P}SCRATCH=/home/agent/scratch/$R " \
   "$(proc_env item-1-lead)"
 check "job start: ledger row active with its places" \
   "lead|item-1|thread-1|thread-1|active|$DEV|/home/agent/tasks/lead.md|$(agent_field item-1-lead pane_id) " \
@@ -94,7 +94,7 @@ has "spawn worker: the worker prompt names its lead and done, then the task" "$(
 lacks "spawn worker: no placeholder left" "$(received item-1-a)" "{{"
 lacks "spawn worker: no lead prompt" "$(received item-1-a)" "You are a lead"
 check "spawn worker: identity variables in its process" \
-  "${P}AGENT=item-1-a ${P}ISSUE= ${P}JOB=item-1 ${P}PARENT=item-1-lead ${P}ROLE=worker ${P}SCOPE=$SCOPE ${P}SCRATCH=/home/agent/scratch/$R " \
+  "${P}AGENT=item-1-a ${P}CHANNEL=repo-$R ${P}ISSUE= ${P}JOB=item-1 ${P}PARENT=item-1-lead ${P}ROLE=worker ${P}SCOPE=$SCOPE ${P}SCRATCH=/home/agent/scratch/$R " \
   "$(proc_env item-1-a)"
 check "spawn worker: ledger row active in the job with its cwd" "worker|item-1|item-1-lead|active|$WT/item-1 " \
   "$(ledger "SELECT role, job, parent, state, cwd FROM agents WHERE name = 'item-1-a'")"
@@ -301,7 +301,7 @@ check "job start cross-repo: the parent is read last, claimed, then the work ord
   "$(tr '\n' '|' < /home/agent/atb.log)"
 check "job start cross-repo: agent cwd is the cross-repo directory" /home/agent/x-repo/general/wire "$(agent_field wire-lead cwd)"
 check "job start cross-repo: identity variables carry the work order" \
-  "${P}AGENT=wire-lead ${P}ISSUE=QT-12 ${P}JOB=wire ${P}PARENT=thread-1 ${P}ROLE=lead ${P}SCOPE=$SCOPE ${P}SCRATCH=/home/agent/scratch/x-repo-general " \
+  "${P}AGENT=wire-lead ${P}CHANNEL=x-repo-general ${P}ISSUE=QT-12 ${P}JOB=wire ${P}PARENT=thread-1 ${P}ROLE=lead ${P}SCOPE=$SCOPE ${P}SCRATCH=/home/agent/scratch/x-repo-general " \
   "$(proc_env wire-lead)"
 has "job start cross-repo: the work order's URL heads the task" "$(screen wire-lead)" "Work order: https://linear.example.test/QT-12" "0xWIRE"
 has "job start cross-repo: the lead prompt names the initiative, its charter and the parent issue" "$(received wire-lead | tr '\n' '|')" \

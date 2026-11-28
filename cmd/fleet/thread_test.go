@@ -334,6 +334,7 @@ func TestInboxStartsAThreadAgentForANewThreadWithItsTicket(t *testing.T) {
 	argv := w.file("tab-argv")
 	for _, want := range []string{"--workspace\nw7\n--label\nc0123-1700000000-123\n", "--cwd\n" + cwd + "\n", "--env\nFLEET_AGENT=thread-c0123-1700000000-123\n",
 		"--env\nFLEET_ROLE=thread\n", "--env\nFLEET_SCOPE=main\n", "--env\nFLEET_ISSUE=TH-5\n",
+		"--env\nFLEET_CHANNEL=repo-example-dataset\n",
 		"--env\nFLEET_SCRATCH=" + filepath.Join(w.dir, "home", "scratch", "example-dataset") + "\n",
 		"--env\nFLEET_THREAD=" + threadKey + "\n"} {
 		if !strings.Contains(argv, want) {
@@ -857,13 +858,15 @@ func TestInboxRunsWithoutLinearAndIgnoresOtherPayloads(t *testing.T) {
 
 func TestInboxRunsEachChannelKindInItsDirectory(t *testing.T) {
 	for _, c := range []struct {
-		label, fields, dir, rules string
+		label, fields, dir, rules, charter string
 	}{
-		{"repo", `"channel_name":"repo-example-dataset"`, "dev/example-dataset", "a single-repo job in example-dataset"},
+		{"repo", `"channel_name":"repo-example-dataset"`, "dev/example-dataset", "a single-repo job in example-dataset", ""},
 		{"x-repo", `"channel_name":"x-repo-example-init"`, "x-repo/example-init",
-			"belongs to the cross-repo initiative example-init"},
-		{"x-repo-general", `"channel_name":"x-repo-general"`, "x-repo/general", "belongs to the cross-repo initiative general"},
-		{"direct message", `"trigger":"dm"`, "x-repo/general", "belongs to the cross-repo initiative general"},
+			"belongs to the cross-repo initiative example-init", " is its charter"},
+		{"x-repo-general", `"channel_name":"x-repo-general"`, "x-repo/general",
+			"belongs to the cross-repo initiative general", " is its charter"},
+		{"direct message", `"trigger":"dm"`, "x-repo/dm-u0abc",
+			"belongs to the direct-message workspace dm-u0abc", ", where present)"},
 	} {
 		w := threadWorld(t, "")
 		for _, d := range []string{"x-repo/example-init", "x-repo/general"} {
@@ -881,7 +884,7 @@ func TestInboxRunsEachChannelKindInItsDirectory(t *testing.T) {
 		if !strings.Contains(prompt, c.rules) || !strings.Contains(prompt, "You run in "+cwd+".") {
 			t.Errorf("%s: prompt = %q", c.label, prompt)
 		}
-		if strings.HasPrefix(c.dir, "x-repo/") && !strings.Contains(prompt, filepath.Join(cwd, "AGENTS.md")+" is its charter") {
+		if c.charter != "" && !strings.Contains(prompt, filepath.Join(cwd, "AGENTS.md")+c.charter) {
 			t.Errorf("%s: prompt names no charter: %q", c.label, prompt)
 		}
 	}
@@ -889,17 +892,26 @@ func TestInboxRunsEachChannelKindInItsDirectory(t *testing.T) {
 
 func TestInboxFollowsTheChannelsAndPathsOfTheScopeConfig(t *testing.T) {
 	for _, c := range []struct {
-		label, fields, dir, rules string
+		label, body, dir, rules string
+		makeDir                 bool
 	}{
-		{"repo", `"channel_name":"proj-example-dataset"`, "src/example-dataset", "belongs to the repo example-dataset"},
-		{"direct message", `"trigger":"dm"`, "multi/lobby", "belongs to the cross-repo initiative lobby"},
+		{"repo", `{"msg_id":"m1","payload":{"type":"message","thread":"` + threadKey + `","text":"x","user":"U0ABC","ts":"1700000001.000","channel_name":"proj-example-dataset"}}`,
+			"src/example-dataset", "belongs to the repo example-dataset", true},
+		{"direct message mapped", `{"msg_id":"m1","payload":{"type":"message","thread":"` + threadKey + `","text":"x","user":"U0ABC","user_name":"ignored","ts":"1700000001.000","trigger":"dm"}}`,
+			"multi/dm-alice", "belongs to the direct-message workspace dm-alice", false},
+		{"direct message fallback", `{"msg_id":"m1","payload":{"type":"message","thread":"` + threadKey + `","text":"x","user":"","ts":"1700000001.000","trigger":"dm"}}`,
+			"multi/lobby", "belongs to the cross-repo initiative lobby", true},
 	} {
 		w := threadWorld(t, "")
 		w.scopeConfig("main", `{"linear": {"team": "TH"}, "fednet": {"socket": "/run/fednet.sock"},
 			"paths": {"checkouts": "`+filepath.Join(w.dir, "src")+`", "initiatives": "`+filepath.Join(w.dir, "multi")+`"},
-			"channels": {"repo_prefix": "proj-", "initiative_prefix": "multi-", "general_initiative": "lobby"}}`)
-		cwd := dir(w, c.dir)
-		out := w.inbox(w.eventIn("m1", "x", "", c.fields))
+			"channels": {"repo_prefix": "proj-", "initiative_prefix": "multi-", "general_initiative": "lobby"},
+			"dm_users": {"U0ABC": "alice"}}`)
+		cwd := filepath.Join(w.dir, c.dir)
+		if c.makeDir {
+			dir(w, c.dir)
+		}
+		out := w.inbox(task(w, "m1.json", c.body))
 		if out.code != 0 || !strings.Contains(w.file("tab-argv"), "--cwd\n"+cwd+"\n") {
 			t.Fatalf("%s: %+v, tab argv %q", c.label, out, w.file("tab-argv"))
 		}
@@ -954,10 +966,13 @@ func TestInboxKeepsAThreadWhereItsFirstMessagePutIt(t *testing.T) {
 }
 
 func TestInboxTellsTheThreadWhenItsCheckoutIsMissing(t *testing.T) {
-	for _, c := range []struct{ fields, line, dir string }{
-		{`"channel_name":"repo-no-such"`, "The repo no-such is not checked out on this machine (", "dev/no-such"},
-		{`"channel_name":"x-repo-no-such"`, "The repo of x-repo-no-such is not checked out on this machine (", "x-repo/no-such"},
-		{`"trigger":"dm"`, "The repo of x-repo-general is not checked out on this machine (", "x-repo/general"},
+	for _, c := range []struct{ label, body, line, dir string }{
+		{"repo", `{"msg_id":"m1","payload":{"type":"message","thread":"` + threadKey + `","text":"x","user":"U0ABC","ts":"1700000001.000","channel_name":"repo-no-such"}}`,
+			"The repo no-such is not checked out on this machine (", "dev/no-such"},
+		{"x-repo", `{"msg_id":"m1","payload":{"type":"message","thread":"` + threadKey + `","text":"x","user":"U0ABC","ts":"1700000001.000","channel_name":"x-repo-no-such"}}`,
+			"The repo of x-repo-no-such is not checked out on this machine (", "x-repo/no-such"},
+		{"dm fallback", `{"msg_id":"m1","payload":{"type":"message","thread":"` + threadKey + `","text":"x","user":"","ts":"1700000001.000","trigger":"dm"}}`,
+			"The repo of x-repo-general is not checked out on this machine (", "x-repo/general"},
 	} {
 		// With the scope's session down: it is not started for a thread
 		// that gets no agent.
@@ -965,23 +980,23 @@ func TestInboxTellsTheThreadWhenItsCheckoutIsMissing(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(w.dir, "session-down"), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out := w.run("", []string{"inbox", w.eventIn("m1", "x", "", c.fields)}, linearKey, "XDG_RUNTIME_DIR=/run/user/1000")
+		out := w.run("", []string{"inbox", task(w, "m1.json", c.body)}, linearKey, "XDG_RUNTIME_DIR=/run/user/1000")
 		if out.code != 0 {
-			t.Fatalf("%s: %+v", c.fields, out)
+			t.Fatalf("%s: %+v", c.label, out)
 		}
 		calls := w.calls()
 		if calls != "fednet client post -socket /run/fednet.sock -thread "+threadKey+" -- "+c.line+
 			filepath.Join(w.dir, "home", c.dir)+"), so no agent was started for this thread.\n" {
-			t.Errorf("%s: calls = %q", c.fields, calls)
+			t.Errorf("%s: calls = %q", c.label, calls)
 		}
 		if got := inboxRow(w, "m1"); got != "dropped" {
-			t.Errorf("%s: inbox row = %q", c.fields, got)
+			t.Errorf("%s: inbox row = %q", c.label, got)
 		}
 		if got := threadAgentRow(w); got != "none" {
-			t.Errorf("%s: row = %q", c.fields, got)
+			t.Errorf("%s: row = %q", c.label, got)
 		}
 		if dirExists(filepath.Join(w.dir, "home", "x-repo")) {
-			t.Errorf("%s: fleet made ~/x-repo", c.fields)
+			t.Errorf("%s: fleet made ~/x-repo", c.label)
 		}
 	}
 	// No socket to tell the thread with: kept for a retry.
@@ -992,6 +1007,161 @@ func TestInboxTellsTheThreadWhenItsCheckoutIsMissing(t *testing.T) {
 	}
 	if got := inboxRow(w, "m1"); got != "reserved" {
 		t.Errorf("no socket: inbox row = %q", got)
+	}
+}
+
+func TestInboxCreatesPerUserDMWorkspacesAndSkipsNonGitSync(t *testing.T) {
+	w := threadWorld(t, "")
+	w.scopeConfig("main", `{"fednet": {"socket": "/run/fednet.sock"}, "dm_users": {"U01EXAMPLE": "alice"}}`)
+	dmCases := []struct {
+		label, msgID, thread, user, userName, wantMapping string
+	}{
+		{"dm_users wins", "dm1", "D01/1.0", "U01EXAMPLE", "alice-alt", "dm-alice"},
+		{"user_name sanitized", "dm2", "D02/1.0", "U02EXAMPLE", "Bob.Smith", "dm-bob-smith"},
+		{"user fallback", "dm3", "D03/1.0", "U03EXAMPLE", "", "dm-u03example"},
+	}
+	for _, c := range dmCases {
+		body := fmt.Sprintf(`{"msg_id":%q,"payload":{"type":"message","thread":%q,"text":"hi","user":%q,"user_name":%q,"ts":"1700000001.000","trigger":"dm"}}`,
+			c.msgID, c.thread, c.user, c.userName)
+		out := w.inbox(task(w, c.msgID+".json", body))
+		if out.code != 0 {
+			t.Fatalf("%s: %+v", c.label, out)
+		}
+		cwd := filepath.Join(w.dir, "home", "x-repo", c.wantMapping)
+		scratch := filepath.Join(w.dir, "home", "scratch", c.wantMapping)
+		for _, d := range []string{cwd, scratch} {
+			info, err := os.Stat(d)
+			if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+				t.Errorf("%s: dir %s: info=%v err=%v, want mode 0700", c.label, d, info, err)
+			}
+		}
+		tabArgv := w.file("tab-argv")
+		for _, want := range []string{"--cwd\n" + cwd + "\n", "--env\nFLEET_CHANNEL=" + c.wantMapping + "\n",
+			"--env\nFLEET_SCRATCH=" + scratch + "\n"} {
+			if !strings.Contains(tabArgv, want) {
+				t.Errorf("%s: tab argv = %q, want %q", c.label, tabArgv, want)
+			}
+		}
+		if prompt := w.file("argv"); strings.Contains(prompt, "was not updated from origin") {
+			t.Errorf("%s: non-git DM dir got a git sync warning: %q", c.label, prompt)
+		}
+	}
+	// A git-backed DM workspace still syncs (here a bare .git dir fails fetch and warns).
+	gitDM := filepath.Join(w.dir, "home", "x-repo", "dm-gituser")
+	if err := os.MkdirAll(filepath.Join(gitDM, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"msg_id":"dm4","payload":{"type":"message","thread":"D04/1.0","text":"hi","user":"U04EXAMPLE","user_name":"gituser","ts":"1700000001.000","trigger":"dm"}}`
+	if out := w.inbox(task(w, "dm4.json", body)); out.code != 0 {
+		t.Fatalf("git DM: %+v", out)
+	}
+	if prompt := w.file("argv"); !strings.Contains(prompt, "was not updated from origin") {
+		t.Errorf("git-backed DM dir did not run syncCheckout: %q", prompt)
+	}
+	// A historical DM thread recorded under x-repo-general keeps its recorded mapping.
+	genDir := dir(w, filepath.Join("home", "x-repo", "general"))
+	conn := w.defaultLedger()
+	if _, err := conn.Exec("INSERT INTO threads (thread, slug, channel, mapping, cwd, created_at) VALUES ('D99/1.0', 'd99-1-0', 'D99', 'x-repo-general', ?1, 1)", genDir); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	histBody := `{"msg_id":"dm5","payload":{"type":"message","thread":"D99/1.0","text":"hi","user":"U01EXAMPLE","ts":"1700000002.000","trigger":"dm"}}`
+	if out := w.inbox(task(w, "dm5.json", histBody)); out.code != 0 {
+		t.Fatalf("historical DM: %+v", out)
+	}
+	if !strings.Contains(w.file("tab-argv"), "--cwd\n"+genDir+"\n") ||
+		!strings.Contains(w.file("tab-argv"), "--env\nFLEET_CHANNEL=x-repo-general\n") {
+		t.Errorf("historical DM tab argv = %q", w.file("tab-argv"))
+	}
+}
+
+func TestDMJobAndChannelInheritanceAcrossJobStartAndSpawn(t *testing.T) {
+	w := newWorld(t)
+	w.useStartHerdr()
+	w.scopeConfig(scope, `{"resources": {"load_multiplier": 1000, "min_available_mib": 0, "agent_mib": 0}}`)
+	dmDir := dir(w, filepath.Join("home", "x-repo", "dm-alice"))
+	initDir := dir(w, filepath.Join("home", "x-repo", "example-init"))
+	repoDir := dir(w, filepath.Join("home", "dev", "example-dataset"))
+	conn := w.ledger()
+	for _, stmt := range []string{
+		"INSERT INTO threads (thread, slug, channel, mapping, cwd, created_at) VALUES ('D01/1.0', 'd01', 'D01', 'dm-alice', '" + dmDir + "', 1)",
+		"INSERT INTO threads (thread, slug, channel, mapping, cwd, created_at) VALUES ('C01/1.0', 'c01', 'C01', 'x-repo-example-init', '" + initDir + "', 1)",
+		"INSERT INTO threads (thread, slug, channel, mapping, cwd, created_at) VALUES ('C02/1.0', 'c02', 'C02', 'repo-example-dataset', '" + repoDir + "', 1)",
+	} {
+		if _, err := conn.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	taskFile := task(w, "task.md", "Do the work\n")
+
+	// 1. Cross-repo job from a dm-alice thread: creates <initiatives>/dm-alice/<job>,
+	// sets FLEET_CHANNEL=dm-alice and FLEET_SCRATCH=<scratch>/dm-alice, no git warning,
+	// worker inherits FLEET_CHANNEL, and job end --force removes only the job dir.
+	out := w.run("", []string{"job", "start", "wire", "--task-file", taskFile},
+		"FLEET_AGENT=thread-d01", "FLEET_ROLE=thread", "FLEET_SCOPE="+scope, "FLEET_THREAD=D01/1.0")
+	if out.code != 0 {
+		t.Fatalf("wire start: %+v", out)
+	}
+	jobDir := filepath.Join(dmDir, "wire")
+	dmScratch := filepath.Join(w.dir, "home", "scratch", "dm-alice")
+	wsArgv := w.file("workspace-argv")
+	for _, want := range []string{"--cwd\n" + jobDir + "\n", "--env\nFLEET_CHANNEL=dm-alice\n", "--env\nFLEET_SCRATCH=" + dmScratch + "\n"} {
+		if !strings.Contains(wsArgv, want) {
+			t.Errorf("wire workspace argv = %q, want %q", wsArgv, want)
+		}
+	}
+	if prompt := w.file("argv"); !strings.Contains(prompt, "direct-message workspace dm-alice") ||
+		strings.Contains(prompt, "was not updated from origin") {
+		t.Errorf("wire prompt = %q", prompt)
+	}
+	// Spawn a worker in wire and verify FLEET_CHANNEL + FLEET_SCRATCH inheritance.
+	if err := os.WriteFile(filepath.Join(w.dir, "wire-workspace"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out = w.run("", []string{"spawn", "w1", "--cwd", jobDir, "--task-file", taskFile},
+		"FLEET_AGENT=wire-lead", "FLEET_ROLE=lead", "FLEET_PARENT=thread-d01", "FLEET_SCOPE="+scope, "FLEET_JOB=wire")
+	if out.code != 0 {
+		t.Fatalf("wire spawn: %+v", out)
+	}
+	for _, want := range []string{"--env\nFLEET_CHANNEL=dm-alice\n", "--env\nFLEET_SCRATCH=" + dmScratch + "\n"} {
+		if !strings.Contains(w.file("tab-argv"), want) {
+			t.Errorf("wire worker tab argv = %q, want %q", w.file("tab-argv"), want)
+		}
+	}
+	w.closeHerdr("")
+	if out := w.run("", []string{"job", "end", "wire", "--force"},
+		"FLEET_AGENT=thread-d01", "FLEET_ROLE=thread", "FLEET_SCOPE="+scope, "FLEET_THREAD=D01/1.0"); out.code != 0 {
+		t.Fatalf("wire end: %+v", out)
+	}
+	if dirExists(jobDir) || !dirExists(dmDir) {
+		t.Errorf("after wire end: jobDir=%v dmDir=%v", dirExists(jobDir), dirExists(dmDir))
+	}
+
+	// 2. Single-repo jobs from initiative thread, repo thread, and headless callers.
+	w.useStartHerdr()
+	for _, c := range []struct {
+		job, repo, wantChannel string
+		env                    []string
+	}{
+		{"j-from-init", "example-dataset", "x-repo-example-init",
+			[]string{"FLEET_AGENT=thread-c01", "FLEET_ROLE=thread", "FLEET_SCOPE=" + scope, "FLEET_THREAD=C01/1.0"}},
+		{"j-from-repo", "example-dataset", "repo-example-dataset",
+			[]string{"FLEET_AGENT=thread-c02", "FLEET_ROLE=thread", "FLEET_SCOPE=" + scope, "FLEET_THREAD=C02/1.0"}},
+		{"j-head-repo", "example-dataset", "repo-example-dataset",
+			[]string{"FLEET_SCOPE=" + scope}},
+		{"j-head-init", "x-repo-example-init", "x-repo-example-init",
+			[]string{"FLEET_SCOPE=" + scope}},
+		{"j-head-dm", "dm-alice", "dm-alice",
+			[]string{"FLEET_SCOPE=" + scope}},
+	} {
+		out := w.run("", []string{"job", "start", c.job, "--repo", c.repo, "--task-file", taskFile}, c.env...)
+		if out.code != 0 {
+			t.Fatalf("%s: %+v", c.job, out)
+		}
+		if !strings.Contains(w.file("workspace-argv"), "--env\nFLEET_CHANNEL="+c.wantChannel+"\n") {
+			t.Errorf("%s: workspace argv = %q, want FLEET_CHANNEL=%s", c.job, w.file("workspace-argv"), c.wantChannel)
+		}
 	}
 }
 

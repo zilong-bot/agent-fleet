@@ -486,3 +486,34 @@ func TestAnUnpostedScreenCardIsNotWaitedOnAndGoesWithItsScreen(t *testing.T) {
 		t.Errorf("%d asks", got)
 	}
 }
+
+func TestWatchWorkersAndUnblockWorkersGetFleetChannel(t *testing.T) {
+	w := sourceWorld(t, `{"fix": {"source": {"command": ["SOURCE"]}, "do": "worker"}, "quiet-threads": {"off": true}}`, nil)
+	w.file("workspaces.json", `{"result":{"workspaces":[{"workspace_id":"w-t","label":"threads"}]}}`)
+	w.file("tabs.json", `{"result":{"tabs":[{"label":"shell","tab_id":"t0"}]}}`)
+	w.exec("UPDATE threads SET mapping = 'dm-alice' WHERE thread = 'C1/1.0'",
+		"INSERT INTO agents (name, role, job, parent, cwd, pane_id, state, started_at) VALUES ('j-w', 'worker', 'j', 'j-lead', '/c', 'p9', 'active', 0)")
+	unblockName := "watch-unblock-" + w.query("SELECT id FROM agents WHERE name = 'j-w'")
+	w.herdrList("thread-c1 idle 1", "j-lead idle 1", "j-w blocked 2")
+	w.screen("j-w", "⏺ fake reply\n"+rule+"\n Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n")
+	for _, worker := range []string{unblockName, "watch-fix-p1"} {
+		w.screen(worker, "────────────\n❯ \n────────────\n")
+		hook := filepath.Join(w.dir, "on-get-"+worker)
+		script := fmt.Sprintf("#!/bin/sh\nsed -i 's/]}}$/,{\"name\":\"%s\",\"agent_status\":\"idle\"}]}}/' %q\n",
+			worker, filepath.Join(w.dir, "list.json"))
+		if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.subjects(`{"key": "p1", "text": "PR 9 needs look", "job": "j"}`)
+	out := w.watchAt(time.Minute, 0)
+	tabArgv := w.raw("tab-argv")
+	if !strings.Contains(tabArgv, unblockName) || !strings.Contains(tabArgv, "watch-fix-p1") {
+		t.Fatalf("expected unblock and fix watch workers started, got tab-argv=%q out=%+v", tabArgv, out)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(tabArgv), "\n") {
+		if !strings.Contains(line, "--env FLEET_CHANNEL=dm-alice") {
+			t.Errorf("watch worker tab missing FLEET_CHANNEL=dm-alice: %s", line)
+		}
+	}
+}

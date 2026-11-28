@@ -120,12 +120,14 @@ func worktreeChecks(args WorktreeArgs) (me *identity.Identity, checkout, path, b
 
 // sourceCheckout is the checkout `repo` names: its main checkout under
 // `paths.checkouts`, or when there is none and `repo` is an initiative's
-// repo `<initiative prefix><I>`, the initiative's checkout under
-// `paths.initiatives`.
+// repo `<initiative prefix><I>` or a direct-message workspace `dm-<slug>`,
+// the directory under `paths.initiatives`.
 func sourceCheckout(sc *config.Scope, repo string) (string, error) {
 	tried := []string{filepath.Join(sc.Paths.Checkouts, repo)}
 	if rest, ok := strings.CutPrefix(repo, sc.Channels.InitiativePrefix); ok && CheckRepo(rest) == nil {
 		tried = append(tried, filepath.Join(sc.Paths.Initiatives, rest))
+	} else if isDMMapping(repo) && CheckRepo(repo) == nil {
+		tried = append(tried, filepath.Join(sc.Paths.Initiatives, repo))
 	}
 	for _, checkout := range tried {
 		if info, err := os.Stat(checkout); err == nil && info.IsDir() {

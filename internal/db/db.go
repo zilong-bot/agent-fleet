@@ -6,7 +6,9 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -481,8 +483,8 @@ func Open(scope string) (*sql.DB, error) {
 
 // OpenAt is Open at an explicit path.
 func OpenAt(path string) (*sql.DB, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-		return nil, exit.IO(err)
+	if err := prepareLedgerFile(path); err != nil {
+		return nil, err
 	}
 	dsn := url.URL{
 		Scheme:   "file",
@@ -498,7 +500,47 @@ func OpenAt(path string) (*sql.DB, error) {
 		_ = conn.Close()
 		return nil, err
 	}
+	if err := tightenLedgerFiles(path); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
 	return conn, nil
+}
+
+// prepareLedgerFile ensures the ledger's directory and file exist with
+// owner-only permissions before SQLite opens them.
+func prepareLedgerFile(path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return exit.IO(err)
+	}
+	if filepath.Base(dir) == "fleet" {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return exit.IO(err)
+		}
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return exit.IO(err)
+	}
+	if err := f.Close(); err != nil {
+		return exit.IO(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return exit.IO(err)
+	}
+	return nil
+}
+
+// tightenLedgerFiles sets owner-only permissions on the ledger and its WAL
+// sidecar files, ignoring sidecars that do not exist.
+func tightenLedgerFiles(path string) error {
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && (p == path || !errors.Is(err, fs.ErrNotExist)) {
+			return exit.IO(err)
+		}
+	}
+	return nil
 }
 
 // migrate reads the version, creates or upgrades the schema and sets the

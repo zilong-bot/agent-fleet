@@ -196,6 +196,38 @@ func TestScopePathsAndChannelsRefuseWhatCannotWork(t *testing.T) {
 	}
 }
 
+func TestDMUsersAreOptionalValidatedAndCopied(t *testing.T) {
+	for _, body := range []string{`{}`, `{"dm_users": {}}`} {
+		got, err := ParseScope([]byte(body), "/home/u")
+		if err != nil || got.DMUsers != nil {
+			t.Errorf("%s: DMUsers=%v, err=%v; want nil, nil", body, got.DMUsers, err)
+		}
+	}
+	got, err := ParseScope([]byte(`{"dm_users": {"U01EXAMPLE": "alice", "U02EXAMPLE": "bob-2"}}`), "/home/u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.DMUsers) != 2 || got.DMUsers["U01EXAMPLE"] != "alice" || got.DMUsers["U02EXAMPLE"] != "bob-2" {
+		t.Errorf("DMUsers = %v", got.DMUsers)
+	}
+	for body, says := range map[string]string{
+		`{"dm_users": null}`:                       "dm_users: must not be null",
+		`{"dm_users": {"U01EXAMPLE": null}}`:       "dm_users.U01EXAMPLE: must not be null",
+		`{"dm_users": {"": "alice"}}`:              "dm_users: user key must not be empty",
+		`{"dm_users": {"U01EXAMPLE": ""}}`:         "dm_users.U01EXAMPLE:",
+		`{"dm_users": {"U01EXAMPLE": "../alice"}}`: "dm_users.U01EXAMPLE:",
+		`{"dm_users": {"U01EXAMPLE": "a/b"}}`:      "dm_users.U01EXAMPLE:",
+		`{"dm_users": {"U01EXAMPLE": "Alice"}}`:    "dm_users.U01EXAMPLE:",
+		`{"dm_users": {"U01EXAMPLE": "a b"}}`:      "dm_users.U01EXAMPLE:",
+		`{"dm_users": {"U01EXAMPLE": "-alice"}}`:   "dm_users.U01EXAMPLE:",
+		`{"dm_users": {"U01EXAMPLE": "alice_1"}}`:  "dm_users.U01EXAMPLE:",
+	} {
+		if _, err := ParseScope([]byte(body), "/home/u"); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v, want it to say %s", body, err, says)
+		}
+	}
+}
+
 func TestWatchLimitsAreReadAndCheckedInBothFiles(t *testing.T) {
 	c, err := Parse([]byte(`{"watch": {"worker_stale": "5m"}}`))
 	if err != nil || c.Watch.WorkerStale != 5*time.Minute || c.Watch.LeadQuestion != 72*time.Hour {

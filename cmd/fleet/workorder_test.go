@@ -470,6 +470,7 @@ func TestSpawnCreatesAndClaimsTheWorkOrderBeforeAnythingElse(t *testing.T) {
 	for _, want := range []string{"--workspace\nw1\n", "--label\na\n", "--cwd\n" + cwd + "\n",
 		"--env\nFLEET_AGENT=item-1-a\n", "--env\nFLEET_ROLE=worker\n", "--env\nFLEET_PARENT=item-1-lead\n",
 		"--env\nFLEET_SCOPE=" + scope + "\n", "--env\nFLEET_JOB=item-1\n", "--env\nFLEET_ISSUE=EX-12\n",
+		"--env\nFLEET_CHANNEL=repo-example-dataset\n",
 		"--env\nFLEET_SCRATCH=" + filepath.Join(w.dir, "home", "scratch", "example-dataset") + "\n"} {
 		if !strings.Contains(string(tabArgv), want) {
 			t.Errorf("tab create argv = %q, want %q in it", tabArgv, want)
@@ -792,6 +793,7 @@ func TestJobStartCreatesTheParentClaimsItAndMakesTheWorkOrderFirst(t *testing.T)
 	for _, want := range []string{"--label\nitem-2\n", "--cwd\n" + checkout + "\n",
 		"--env\nFLEET_AGENT=item-2-lead\n", "--env\nFLEET_ROLE=lead\n", "--env\nFLEET_PARENT=thread-1\n",
 		"--env\nFLEET_SCOPE=" + scope + "\n", "--env\nFLEET_JOB=item-2\n", "--env\nFLEET_ISSUE=EX-12\n",
+		"--env\nFLEET_CHANNEL=repo-example-dataset\n",
 		"--env\nFLEET_SCRATCH=" + filepath.Join(w.dir, "home", "scratch", "example-dataset") + "\n"} {
 		if !strings.Contains(string(wsArgv), want) {
 			t.Errorf("workspace create argv = %q, want %q in it", wsArgv, want)

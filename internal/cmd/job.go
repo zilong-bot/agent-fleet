@@ -33,10 +33,11 @@ const (
 		"initiative's checkout <initiatives>/<I>, as `fleet worktree` finds it; one must exist " +
 		"(read-only by convention: the lead plans and spawns, it does not edit " +
 		"there). Without --repo it is a cross-repo job and the lead runs in <job>/ inside the " +
-		"checkout of your thread's initiative, <initiatives>/<I>/ (the general initiative's " +
-		"for a thread of a single repo), which must exist; <job>/ is created. The directories " +
+		"checkout of your thread's initiative, <initiatives>/<I>/ (or <initiatives>/dm-<slug>/ " +
+		"for a direct-message workspace, and the general initiative's for a thread of a single " +
+		"repo), which must exist; <job>/ is created. The directories " +
 		"and the general initiative are the scope's settings (see `fleet inbox --help`; by " +
-		"default ~/dev/<repo>, ~/x-repo/<I>/ and ~/x-repo/general/).\n\n" +
+		"default ~/dev/<repo>, ~/x-repo/<I>/, ~/x-repo/dm-<slug>/ and ~/x-repo/general/).\n\n" +
 		"A caller without FLEET_ROLE (a timer, a shell) starts only single-repo jobs (--repo " +
 		"is required), under the name `fleet`: the lead's FLEET_PARENT, the sender of its first " +
 		"message and the source of the claims. Such a job has no home thread; the lead's " +
@@ -92,7 +93,7 @@ const (
 		"`fleet inbox --help` says; when the checkout is left as it is or statute does not " +
 		"generate the private output, the lead's first message says why. " +
 		"Then the cross-repo directory is made, the workspace is created with the FLEET_* " +
-		"variables set (FLEET_SCOPE, FLEET_JOB, FLEET_ISSUE), Claude Code is started as `fleet " +
+		"variables set (FLEET_SCOPE, FLEET_JOB, FLEET_ISSUE, FLEET_CHANNEL, FLEET_SCRATCH), Claude Code is started as `fleet " +
 		"spawn` starts a worker, the task is delivered with the work order's URL, and the " +
 		"lead's row becomes active.\n\n" +
 		"There is no rollback and no retry. When a step fails after the reservation, the " +
@@ -601,13 +602,19 @@ func JobStart(h *herdr.Herdr, args JobStartArgs) (exit.Code, error) {
 	if c.repo == "" {
 		checkout = filepath.Dir(c.cwd)
 	}
-	note := noteSection(syncCheckout(checkout), lightNote(c.light))
+	dmCheckout := isDMMapping(filepath.Base(checkout)) && filepath.Dir(checkout) == c.sc.Paths.Initiatives
+	note := noteSection(syncCheckoutIfReady(checkout, dmCheckout), lightNote(c.light))
 	if c.repo == "" {
 		if err := os.Mkdir(c.cwd, 0o777); err != nil {
 			return startFailed(c.id.Agent, exit.IO(err), 0, created, hint)
 		}
 		created = append(created, "directory "+c.cwd)
 	}
+	channel, err := jobChannel(conn, c.sc, c.me.Thread, c.repo, c.cwd)
+	if err != nil {
+		return startFailed(c.id.Agent, err, 0, created, hint)
+	}
+	c.id.Channel = channel
 	c.id.Scratch = jobScratch(c.sc, c.repo, c.cwd)
 	place, err := CreateWorkspace(h, job, "lead", c.cwd, c.id)
 	if place.WorkspaceID != "" {
@@ -804,6 +811,32 @@ func threadMapping(conn querier, thread string) (string, error) {
 		return "", exit.Database(err)
 	}
 	return mapping, nil
+}
+
+// jobChannel is the channel or DM workspace mapping (`FLEET_CHANNEL`) for a
+// job's agents: the home thread's recorded mapping when present; else for a
+// single-repo job `repo` when it already carries a channel or DM prefix or
+// `<repo prefix><repo>`; else for a cross-repo job the mapping of the
+// directory holding `leadCwd`.
+func jobChannel(conn querier, sc *config.Scope, homeThread, repo, leadCwd string) (string, error) {
+	if homeThread != "" {
+		mapping, err := threadMapping(conn, homeThread)
+		if err != nil {
+			return "", err
+		}
+		if mapping != "" {
+			return mapping, nil
+		}
+	}
+	if repo != "" {
+		if strings.HasPrefix(repo, sc.Channels.RepoPrefix) ||
+			strings.HasPrefix(repo, sc.Channels.InitiativePrefix) ||
+			isDMMapping(repo) {
+			return repo, nil
+		}
+		return sc.Channels.RepoPrefix + repo, nil
+	}
+	return crossRepoMapping(sc, filepath.Dir(leadCwd)), nil
 }
 
 // JobList runs `job list`.

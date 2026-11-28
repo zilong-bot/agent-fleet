@@ -65,10 +65,13 @@ const (
 		"agent an open job's lead's question.\n\n" +
 		"Which messages fleet serves, by channel: `<repo prefix><R>` (thread agents run in the " +
 		"main checkout <checkouts>/<R>), `<initiative prefix><I>` (in <initiatives>/<I>/, the " +
-		"checkout of the initiative's repo) and direct messages (in the general initiative's " +
-		"checkout). The prefixes, the general initiative and the directories are settings " +
+		"checkout of the initiative's repo) and direct messages (per-user workspaces `dm-<slug>` " +
+		"under <initiatives>/dm-<slug>/, resolved from `dm_users[user]`, else sanitized " +
+		"`user_name`, else sanitized `user`, else the general initiative's checkout). The " +
+		"prefixes, the general initiative, `dm_users` and the directories are settings " +
 		"(below); by default `repo-<R>` runs in ~/dev/<R>, `x-repo-<I>` in ~/x-repo/<I>/, and " +
-		"direct messages in ~/x-repo/general/. A " +
+		"direct messages in ~/x-repo/dm-<slug>/ (auto-created with mode 0700 alongside " +
+		"~/scratch/dm-<slug>/). A " +
 		"message from any other channel, or with no channel_name and not a direct message, is " +
 		"ignored with exit 0 and no reply, unless the ledger already knows its thread. A thread " +
 		"keeps the channel and directory recorded at its first delivery, even when the channel " +
@@ -81,8 +84,9 @@ const (
 		"({\"team\": ...}; absent: thread tickets are off, threads still run) and `fednet` " +
 		"({\"socket\": ...}; absent: fleet cannot post to the thread), `paths` (`checkouts`, " +
 		"`initiatives`, `worktrees`, `scratch`: absolute or ~/ paths, default ~/dev, ~/x-repo, " +
-		"~/wt, ~/scratch) and `channels` (`repo_prefix`, `initiative_prefix`, " +
-		"`general_initiative`: default repo-, x-repo-, general); each key left out keeps its " +
+		"~/wt, ~/scratch), `channels` (`repo_prefix`, `initiative_prefix`, " +
+		"`general_initiative`: default repo-, x-repo-, general) and `dm_users` " +
+		"({\"<user id>\": \"<slug>\"} for direct-message workspaces); each key left out keeps its " +
 		"default. A recorded thread's kind (repo or initiative) is read with the current " +
 		"prefixes, so change `channels` only while no thread is recorded. --scope does not " +
 		"apply.\n\n" +
@@ -110,7 +114,7 @@ const (
 		"inbox]`, also while the agent is at work (it queues the message); only a screen that waits " +
 		"for a person's answer is exit 3. Otherwise a thread agent is started: `thread-<slug>` (the slug is the key, " +
 		"lower-cased, [a-z0-9-]) in a tab of the herdr workspace `threads`, in the thread's " +
-		"directory, with FLEET_ROLE=thread, FLEET_THREAD, FLEET_SCOPE, FLEET_ISSUE and FLEET_SCRATCH. Its row is reserved first (one live agent " +
+		"directory, with FLEET_ROLE=thread, FLEET_THREAD, FLEET_SCOPE, FLEET_ISSUE, FLEET_CHANNEL and FLEET_SCRATCH. Its row is reserved first (one live agent " +
 		"per thread), so a rerun after a kill cannot start a second one. With a Linear team, a " +
 		"new thread gets a thread ticket (label `thread`, no project, description with the " +
 		"channel, thread and first message) claimed for the agent; a known thread gets its " +
@@ -128,7 +132,7 @@ const (
 		"release, unless a later try lost to an earlier claim (exit 3). Either way its first message says " +
 		"what is missing and the message is delivered. Before the start, the thread's " +
 		"checkout is fetched from origin and fast-forwarded when it is on origin/HEAD's " +
-		"branch, clean and only behind; otherwise it is left and the first message says why. " +
+		"branch, clean and only behind (skipped for a non-git direct-message workspace); otherwise it is left and the first message says why. " +
 		"Then statute refreshes its private output there as `fleet worktree` does; when it " +
 		"does not generate it, the first message says why and how to. " +
 		"The agent's first " +
@@ -160,12 +164,14 @@ type InboxArgs struct {
 type event struct {
 	MsgID   string `json:"msg_id"`
 	Payload struct {
-		Type    string `json:"type"`
-		Thread  string `json:"thread"`
-		Text    string `json:"text"`
-		User    string `json:"user"`
-		TS      string `json:"ts"`
-		Context string `json:"context"`
+		Type   string `json:"type"`
+		Thread string `json:"thread"`
+		Text   string `json:"text"`
+		User   string `json:"user"`
+		// UserName is the sender's Slack username, when fednet includes it.
+		UserName string `json:"user_name"`
+		TS       string `json:"ts"`
+		Context  string `json:"context"`
 		// Trigger is `dm` for a direct message to the bot, `handoff` or
 		// `relay` for what an agent on another machine passed here.
 		Trigger string `json:"trigger"`
@@ -283,7 +289,7 @@ func Inbox(args InboxArgs) (exit.Code, error) {
 	if err != nil {
 		return 0, err
 	}
-	mapping := ChannelMapping(cfg.Channels, e.Payload.ChannelName, e.Payload.Trigger == "dm")
+	mapping := eventMapping(cfg, e)
 	conn, err := inboxLedger(scope, e.Payload.Thread, mapping)
 	if err != nil || conn == nil {
 		if err == nil {
@@ -355,7 +361,7 @@ func takeEarlier(h *herdr.Herdr, conn *sql.DB, scope string, cfg *config.Scope, 
 		before := &earlier[i]
 		fmt.Fprintf(os.Stdout, "message %s came before %s in thread %s and is not delivered yet: it goes first\n",
 			before.MsgID, e.MsgID, e.Payload.Thread)
-		mapping := ChannelMapping(cfg.Channels, before.Payload.ChannelName, before.Payload.Trigger == "dm")
+		mapping := eventMapping(cfg, before)
 		code, err := takeMessage(h, conn, scope, cfg, before.MsgID, "reserved", inboxMessage(before, mapping, cfg.FednetSocket))
 		if err != nil || code != exit.Ok {
 			fmt.Fprintf(os.Stderr, "message %s waits behind %s, which came before it in thread %s\n", e.MsgID,
@@ -631,12 +637,33 @@ func route(h *herdr.Herdr, conn *sql.DB, scope string, cfg *config.Scope, msg in
 	return startThread(h, conn, scope, cfg, msg)
 }
 
+// eventMapping resolves the channel or direct-message mapping of `e`.
+func eventMapping(cfg *config.Scope, e *event) string {
+	return ChannelMapping(cfg, e.Payload.ChannelName, e.Payload.Trigger == "dm", e.Payload.User, e.Payload.UserName)
+}
+
+// ensureDMDirs creates a direct-message workspace directory and its scratch
+// directory with owner-only permissions when absent.
+func ensureDMDirs(cwd, scratch string) error {
+	for _, dir := range []string{cwd, scratch} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return exit.IO(err)
+		}
+	}
+	return nil
+}
+
 // startThread starts a thread agent for the message, or tells the thread
 // why none was started (`dropped`).
 func startThread(h *herdr.Herdr, conn *sql.DB, scope string, cfg *config.Scope, msg inboundMessage) (code exit.Code, dropped bool, err error) {
 	s, err := newThreadStart(h, conn, scope, cfg, msg)
 	if err != nil {
 		return 0, false, err
+	}
+	if isDMMapping(s.mapping) {
+		if err := ensureDMDirs(s.cwd, s.id.Scratch); err != nil {
+			return 0, false, err
+		}
 	}
 	if info, err := os.Stat(s.cwd); err != nil || !info.IsDir() {
 		return exit.Ok, true, s.notHere()
@@ -660,7 +687,7 @@ func startThread(h *herdr.Herdr, conn *sql.DB, scope string, cfg *config.Scope, 
 			return 0, false, err
 		}
 	}
-	s.checkoutNote = syncCheckout(s.cwd)
+	s.checkoutNote = syncCheckoutIfReady(s.cwd, isDMMapping(s.mapping))
 	code, err = s.start()
 	return code, false, err
 }

@@ -356,11 +356,11 @@ func (w *workers) workerMessage(role, prompt *promptText, id *identity.Identity,
 }
 
 // workerID is the identity of the watch worker `name`, with the ticket
-// `issue` ("" for none): no job, the parent `watch`, the workers'
-// directory as its `FLEET_SCRATCH`.
-func (w *workers) workerID(name, issue string) *identity.Identity {
+// `issue` ("" for none) and channel `channel` ("" for none): no job, the
+// parent `watch`, the workers' directory as its `FLEET_SCRATCH`.
+func (w *workers) workerID(name, issue, channel string) *identity.Identity {
 	return &identity.Identity{Agent: name, Role: identity.Worker, Parent: watchSender, Scope: w.scope, Issue: issue,
-		Scratch: w.dir}
+		Channel: channel, Scratch: w.dir}
 }
 
 // startWorker starts the watch worker `id` of the watch `e` for the

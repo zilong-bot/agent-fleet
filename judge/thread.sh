@@ -117,7 +117,7 @@ check "inbox: workspace labelled threads" threads "$("${S[@]}" workspace get "$t
 check "inbox: tab labelled after the thread" c0123-1700000000-123 \
   "$("${S[@]}" tab get "$(agent_field "$A" tab_id)" | jq -r .result.tab.label)"
 check "inbox: identity variables in its process, the thread included" \
-  "${P}AGENT=$A ${P}ISSUE=TH-5 ${P}JOB= ${P}PARENT= ${P}ROLE=thread ${P}SCOPE=main ${P}SCRATCH=/home/agent/scratch/$R ${P}THREAD=$K " \
+  "${P}AGENT=$A ${P}CHANNEL=repo-$R ${P}ISSUE=TH-5 ${P}JOB= ${P}PARENT= ${P}ROLE=thread ${P}SCOPE=main ${P}SCRATCH=/home/agent/scratch/$R ${P}THREAD=$K " \
   "$(proc_env "$A")"
 # The fake Claude shows the last 20 lines; the prompt's head is above them.
 # The prompt ends with common's last item, whose start no wrapping splits.
@@ -680,7 +680,7 @@ has "job end: conclusion on the thread agent's screen" "$(screen "$A")" "[FROM: 
 check "job end: the job is ended" "ended|done " "$(tledger "SELECT state, outcome FROM jobs WHERE job = 'item-8'")"
 
 # Channel kinds: an initiative's channel runs in the checkout of its repo,
-# a direct message in x-repo-general's; any other channel is ignored.
+# a direct message in its per-user DM workspace; any other channel is ignored.
 X=C0X01/1700000002.000
 AX=thread-c0x01-1700000002-000
 : > /home/agent/atb.log
@@ -698,7 +698,7 @@ settled "$AX"
 D=D0DM1/1700000003.000
 out=$(inbox "$(event m11 "$D" 'hi 0xMSG11' '' '"trigger":"dm"')" 2>&1); rc=$?
 check "inbox: direct message, exit 0" 0 "$rc"
-check "inbox: a direct message runs in x-repo-general's checkout" /home/agent/x-repo/general \
+check "inbox: a direct message runs in its per-user DM workspace" /home/agent/x-repo/dm-u0abc \
   "$(agent_field thread-d0dm1-1700000003-000 cwd)"
 : > /home/agent/fednet.log
 for fields in '"channel_name":"fednet-dev"' ''; do

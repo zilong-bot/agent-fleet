@@ -332,7 +332,7 @@ func (ho *handoff) here() error {
 	if ho.remote {
 		return nil
 	}
-	if ChannelMapping(ho.cfg.Channels, ho.mapping, false) == "" {
+	if ChannelMapping(ho.cfg, ho.mapping, false, "", "") == "" {
 		return exit.Refusedf("fleet does not serve #%s on this machine: its name has neither of the scope's prefixes; "+
 			"nothing is recorded", ho.mapping)
 	}

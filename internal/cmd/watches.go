@@ -630,11 +630,40 @@ func (w *workers) dueFor(e config.Entry, s subject, row watchSubject, byText boo
 	return byText || answeredAt >= started, nil
 }
 
+// subjectChannel is the channel mapping for a watch worker acting on `s`, or
+// "" when `s` is scope-wide or has no recorded thread or open job.
+func (w *workers) subjectChannel(s subject) (string, error) {
+	if s.Thread != "" {
+		return threadMapping(w.conn, s.Thread)
+	}
+	if s.Job != "" {
+		job, err := openJob(w.conn, s.Job)
+		if err != nil {
+			return "", err
+		}
+		if job != nil {
+			return jobChannel(w.conn, w.cfg, job.HomeThread, job.Repo, job.LeadCwd)
+		}
+	}
+	if s.Agent != "" {
+		thread, err := w.subjectThread(s)
+		if err != nil || thread == "" {
+			return "", err
+		}
+		return threadMapping(w.conn, thread)
+	}
+	return "", nil
+}
+
 // startFor starts the worker of the `worker` watch `e` for the subject
 // `s`, with `role` its worker text and `prompt` the watch's; a start
 // counts as an act once the worker has its first message.
 func (w *workers) startFor(e config.Entry, role, prompt *promptText, s subject) error {
-	id := w.workerID(workerName(e.Name, s.Key), "")
+	channel, err := w.subjectChannel(s)
+	if err != nil {
+		return err
+	}
+	id := w.workerID(workerName(e.Name, s.Key), "", channel)
 	ws := workerSubject{Watch: e.Name, Key: s.Key, Job: s.Job, Thread: s.Thread, Agent: s.Agent}
 	body, err := w.workerMessage(role, prompt, id, ws, s.Text, []string{id.Agent})
 	if err != nil {
