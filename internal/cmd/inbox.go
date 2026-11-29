@@ -119,7 +119,9 @@ const (
 		"new thread gets a thread ticket (label `thread`, no project, description with the " +
 		"channel, thread and first message) claimed for the agent; a known thread gets its " +
 		"ticket claimed again, a `Session <n> started` comment, and its earlier session " +
-		"summaries. A Linear step atb fails is tried twice more, after 3 s and 7 s (not a " +
+		"summaries. Without a Linear team, the summaries are the ones `fleet thread end` kept on this " +
+		"machine (<state>/fleet/<scope>-threads/<thread>/), with where to read the whole thread; the " +
+		"thread's title (its first message) is recorded there at its first start. A Linear step atb fails is tried twice more, after 3 s and 7 s (not a " +
 		"call that timed out, nor a claim another agent holds, atb's exit 3); each failed try " +
 		"is logged with atb's exit code and its stderr, credentials redacted, as one JSON " +
 		"line in $XDG_STATE_HOME/fleet/<scope>-linear.log. When a step still fails, the " +
@@ -686,6 +688,9 @@ func startThread(h *herdr.Herdr, conn *sql.DB, scope string, cfg *config.Scope, 
 		if err := s.withoutLinear(err); err != nil {
 			return 0, false, err
 		}
+	}
+	if cfg.LinearTeam == "" {
+		s.localHistory()
 	}
 	s.checkoutNote = syncCheckoutIfReady(s.cwd, isDMMapping(s.mapping))
 	code, err = s.start()

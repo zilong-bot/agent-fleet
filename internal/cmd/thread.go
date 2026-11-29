@@ -88,7 +88,10 @@ const (
 		"in a scope with a Linear team) has its summary written to the thread's ticket instead, the " +
 		"ticket created first when the thread has none (not claimed, so not released); when Linear " +
 		"does not answer, the summary is kept on this machine for the next session that reaches " +
-		"Linear, and the ending goes on. Then fleet posts one line of small grey text to the thread, `会话已结束 · " +
+		"Linear, and the ending goes on. In a scope without a Linear team the summary is kept on this machine " +
+		"instead, as <state>/fleet/<scope>-threads/<thread>/session-<n>.md (with the session's transcript " +
+		"when the ledger has it), listed in that directory's INDEX.md, and the next session gets every such " +
+		"summary the same way. Then fleet posts one line of small grey text to the thread, `会话已结束 · " +
 		"<ticket>` with the ticket linked (`会话已结束` alone without a ticket; nothing when the " +
 		"scope has no fednet socket), which also completes an open progress card. Then your " +
 		"row in the ledger is ended, and last your tab is closed, which ends your own pane.\n\n" +
@@ -811,6 +814,42 @@ func (s *threadStart) linearSteps() error {
 	})
 }
 
+// resumeNotes reads the earlier summaries again for a resumed start of a
+// known thread: from its ticket (the row's `issue`), or, in a scope
+// without a Linear team, from the local thread history.
+func (s *threadStart) resumeNotes(issue string) (err error) {
+	switch {
+	case s.known.Sessions <= 1:
+	case issue != "":
+		s.notes, err = summaries(issue)
+	case s.cfg.LinearTeam == "":
+		if s.notes, err = localSummaries(s.id.Scope, s.msg.Thread); err != nil {
+			fmt.Fprintf(os.Stderr, "fleet: thread history of %s: %v\n", s.msg.Thread, err)
+			err = nil
+		}
+	}
+	return err
+}
+
+// localHistory is a start's thread history in a scope without a Linear
+// team: the thread's title recorded, and for a known thread the summaries
+// kept on this machine read for the prompt. A failure is a warning: the
+// agent starts without them.
+func (s *threadStart) localHistory() {
+	if err := historyAbout(s.id.Scope, s.msg.Thread, s.mapping, WorkOrderTitle(WithoutLeadingMentions(s.msg.Text))); err != nil {
+		fmt.Fprintf(os.Stderr, "fleet: thread history of %s: %v\n", s.msg.Thread, err)
+	}
+	if s.known == nil {
+		return
+	}
+	notes, err := localSummaries(s.id.Scope, s.msg.Thread)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fleet: thread history of %s: %v\n", s.msg.Thread, err)
+		return
+	}
+	s.notes = notes
+}
+
 // claim claims the thread's ticket for the agent, each failed try tried
 // again as linearLog.try does. A try that exits 5 leaves the claim on the
 // ticket, whatever a later try does, unless a later one loses to an
@@ -1148,10 +1187,8 @@ func resumeThreadStart(h *herdr.Herdr, conn *sql.DB, scope string, cfg *config.S
 	if s.text, err = loadPrompt(cfg, "thread"); err != nil {
 		return s.promptBroken(err)
 	}
-	if issue != "" && known.Sessions > 1 {
-		if s.notes, err = summaries(issue); err != nil {
-			return 0, false, err
-		}
+	if err := s.resumeNotes(issue); err != nil {
+		return 0, false, err
 	}
 	// An agent at work is past its start screens; the message waits in
 	// its queue.
@@ -1468,6 +1505,9 @@ func ThreadEnd(h *herdr.Herdr, args ThreadEndArgs) (exit.Code, error) {
 	if err := e.linearSteps(me, cfg.LinearTeam, string(summary)); err != nil {
 		return 0, err
 	}
+	if cfg.LinearTeam == "" {
+		e.keepLocal(me.Scope, me.Agent, string(summary))
+	}
 	// The closing line goes before the row ends, after Linear: it is what
 	// the thread sees of the ending, and the hub completes an open
 	// progress card before it.
@@ -1590,6 +1630,18 @@ type threadEnding struct {
 	force     bool
 	missed    []string
 	unposted  bool
+}
+
+// keepLocal keeps the session's summary in the scope's local thread
+// history (a scope without a Linear team), once per ending. A failure is a
+// warning: the ending goes on.
+func (e *threadEnding) keepLocal(scope, agent, summary string) {
+	err := runStep(e.conn, e.key, "local-summary", func() error {
+		return keepLocalSummary(e.conn, scope, e.thread, e.session, agent, summary)
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fleet: the summary was not kept in the thread history: %v\n", err)
+	}
 }
 
 // linearSteps are the ticket's steps, with a ticket: the summary comment,

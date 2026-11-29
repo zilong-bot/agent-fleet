@@ -830,6 +830,9 @@ func (r *watchRun) endBroken(t *watchedThread) error {
 			return err
 		}
 	}
+	if r.cfg.LinearTeam == "" {
+		e.keepLocal(r.scope, name, "The session broke off (its agent was gone from herdr); it left no summary.")
+	}
 	if err := r.closeSession(e, name, closingLine(brokenLine, e.ticket, e.ticketURL)); err != nil {
 		return err
 	}
@@ -869,6 +872,9 @@ func (r *watchRun) endReclaimed(t *watchedThread) error {
 	me := &identity.Identity{Agent: name, Scope: r.scope, Issue: e.issue}
 	if err := e.linearSteps(me, "", "The session was reclaimed by fleet watch; the agent left no summary."); err != nil {
 		return err
+	}
+	if r.cfg.LinearTeam == "" {
+		e.keepLocal(r.scope, name, "The session was reclaimed by fleet watch after the thread went idle; the agent left no summary.")
 	}
 	if err := r.closeSession(e, name, closingLine(reclaimedLine, e.ticket, e.ticketURL)); err != nil {
 		return err
