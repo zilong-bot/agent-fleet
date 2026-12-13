@@ -390,10 +390,14 @@ type inboundMessage struct {
 	// the agent and its thread as the text's last line names them
 	// (relaySigned): labels, empty when the line is not there.
 	Relay, FromClient, RelayAgent, RelayThread string
-	// Files are the files the Slack message carries, and FileSocket the
-	// scope's fednet socket that fetches the ones without a path.
-	Files      []inboundFile
-	FileSocket string
+	// Files are the files the Slack message carries.
+	Files []inboundFile
+	// History is what the thread held before the message, on the
+	// message that hands the thread to this machine.
+	History *slackHistory
+	// Socket is the scope's fednet socket, named in the commands the
+	// agent is given: fetching a file without a path, reading the thread.
+	Socket string
 }
 
 // inboundFile is one entry of fednet's `payload.files`. Path is where
@@ -415,33 +419,43 @@ func (m inboundMessage) filesSection() string {
 	if len(m.Files) == 0 {
 		return ""
 	}
-	socket := m.FileSocket
-	if socket == "" {
-		socket = "<socket>"
-	}
+	socket := m.socket()
 	var b strings.Builder
 	b.WriteString("\nFiles attached to the message (open the path with the Read tool to see the file; a " +
 		"`file: <name> <link>` line in the text is a Slack link that needs a login, so do not use it, go by the path):\n")
 	for _, f := range m.Files {
-		fmt.Fprintf(&b, "- %s (%s, id %s): ", f.Name, f.Mimetype, f.ID)
-		cmd := fmt.Sprintf("`fednet client fetch-file -socket %s %s`", socket, f.ID)
-		switch {
-		case f.Path != "":
-			// In backquotes, so no part of the line ends in the image's
-			// extension: Claude Code reads such a part of a paste as an
-			// image to attach, and drops the Enter that comes meanwhile.
-			b.WriteString("path `" + f.Path + "`")
-		case f.Error != "":
-			fmt.Fprintf(&b, "not fetched, error: %s; to try again run %s, which prints the path, then Read it", f.Error, cmd)
-		default:
-			fmt.Fprintf(&b, "not fetched; to get a local path run %s, which prints it, then Read it", cmd)
-		}
-		b.WriteString("\n")
+		b.WriteString(f.line(socket))
 	}
 	b.WriteString("Fetched files are kept on this machine for 7 days by default; when a path is gone, fetch the file again " +
 		"with `fednet client fetch-file -socket " + socket + " <id>`. A file over 200 MiB is refused: then tell the person " +
 		"to share it another way.\n")
 	return b.String()
+}
+
+// socket is the scope's fednet socket as the agent's commands name it,
+// the placeholder `<socket>` when the scope has none.
+func (m inboundMessage) socket() string {
+	if m.Socket == "" {
+		return "<socket>"
+	}
+	return m.Socket
+}
+
+// line is the file's entry in a list for the agent: its local path, or
+// the command that fetches it.
+func (f inboundFile) line(socket string) string {
+	head := fmt.Sprintf("- %s (%s, id %s): ", f.Name, f.Mimetype, f.ID)
+	cmd := fmt.Sprintf("`fednet client fetch-file -socket %s %s`", socket, f.ID)
+	switch {
+	case f.Path != "":
+		// In backquotes, so no part of the line ends in the image's
+		// extension: Claude Code reads such a part of a paste as an
+		// image to attach, and drops the Enter that comes meanwhile.
+		return head + "path `" + f.Path + "`\n"
+	case f.Error != "":
+		return head + fmt.Sprintf("not fetched, error: %s; to try again run %s, which prints the path, then Read it\n", f.Error, cmd)
+	}
+	return head + fmt.Sprintf("not fetched; to get a local path run %s, which prints it, then Read it\n", cmd)
 }
 
 // The triggers of fednet's messages that an agent on another machine
@@ -967,7 +981,8 @@ func (s *threadStart) slots() map[string]string {
 }
 
 // firstMessage is the thread agent's first message: the thread prompt,
-// the channel's context, the earlier summaries, and the message.
+// the channel's context, the earlier summaries, what the thread held
+// before the message, and the message.
 func (s *threadStart) firstMessage() string {
 	text := s.text.fill(s.slots())
 	context := s.msg.Context
@@ -980,7 +995,7 @@ func (s *threadStart) firstMessage() string {
 	if len(s.notes) > 0 {
 		text += "\n## Earlier sessions on this thread\n\n" + strings.Join(s.notes, "\n\n") + "\n"
 	}
-	return text + noteSection(s.claimNote, s.linearNote, s.checkoutNote) + "\n## The message\n\n" + s.msg.body()
+	return text + s.msg.historySection() + noteSection(s.claimNote, s.linearNote, s.checkoutNote) + "\n## The message\n\n" + s.msg.body()
 }
 
 // place is the thread's new tab in the `threads` workspace, after the

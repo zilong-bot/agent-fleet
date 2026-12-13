@@ -138,8 +138,10 @@ const (
 		"Then statute refreshes its private output there as `fleet worktree` does; when it " +
 		"does not generate it, the first message says why and how to. " +
 		"The agent's first " +
-		"message is the thread prompt and `common` (as `fleet prompt show thread` shows them), the channel context, the summaries, fleet's " +
-		"notes and the message. A run killed after the agent started leaves its row `starting`: the retry " +
+		"message is the thread prompt and `common` (as `fleet prompt show thread` shows them), the channel context, the summaries, " +
+		"what the thread held before the message (fednet's `history`, on a mention in a thread already under way: the " +
+		"latest messages within the hub's limits, how many it left out, and the command that reads the whole thread), " +
+		"fleet's notes and the message. A run killed after the agent started leaves its row `starting`: the retry " +
 		"finds the agent, gets it to its input box (unless it is at work, when the message waits in its " +
 		"queue) and delivers that first message in full. A first message that gave no clear signal " +
 		"(exit 2) is typed in, so the row turns `active`, the message is recorded `typed`, and the " +
@@ -193,6 +195,9 @@ type event struct {
 		Reaction string `json:"reaction"`
 		// Files are what the message carries, as fednet lists them.
 		Files []inboundFile `json:"files"`
+		// History is what the thread held before a message that hands
+		// it to this machine, a mention in a thread.
+		History *slackHistory `json:"history,omitempty"`
 	} `json:"payload"`
 }
 
@@ -516,7 +521,7 @@ func submitTyped(h *herdr.Herdr, conn *sql.DB, scope, msgID string, msg inboundM
 // last line names.
 func inboxMessage(e *event, mapping, socket string) inboundMessage {
 	msg := inboundMessage{Thread: e.Payload.Thread, Text: e.Payload.Text, User: e.Payload.User, TS: e.Payload.TS,
-		Context: e.Payload.Context, Mapping: mapping, Files: e.Payload.Files, FileSocket: socket}
+		Context: e.Payload.Context, Mapping: mapping, Files: e.Payload.Files, History: e.Payload.History, Socket: socket}
 	if t := e.Payload.Trigger; t == relayHandoff || t == relayPost {
 		msg.Relay, msg.FromClient = t, e.Payload.FromClient
 		msg.RelayAgent, msg.RelayThread = relaySigned(msg.Text)

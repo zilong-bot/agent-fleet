@@ -399,6 +399,37 @@ func TestInboxStartsAThreadAgentForANewThreadWithItsTicket(t *testing.T) {
 	}
 }
 
+// A mention in a thread already under way hands the agent what the
+// thread held before it, between the channel context and the message,
+// with the scope's socket in the command that reads the whole thread.
+func TestInboxGivesANewThreadAgentWhatTheThreadHeldBeforeTheMention(t *testing.T) {
+	w := threadWorld(t, "")
+	history := `"history":{"total":1,"included":1,"omitted":0,"read_more":"fednet client read-thread -socket <socket> ` + threadKey +
+		`","messages":[{"ts":"1700000000.123","user":"U0DEF","name":"dana","text":"the A table moved to the new bucket","truncated":false,"files":[]}]}`
+	out := w.inbox(w.eventIn("m1", "<@UBOT> please import it", "The data channel",
+		`"channel_name":"repo-example-dataset","trigger":"mention",`+history))
+	if out.code != 0 {
+		t.Fatalf("%+v", out)
+	}
+	prompt := w.file("argv")
+	sections := []string{"## Channel context\n\nThe data channel\n",
+		"## Earlier in this thread\n\nThe thread held 1 message before the message below, which called you into it.",
+		"The whole thread: `fednet client read-thread -socket /run/fednet.sock " + threadKey + "`.\n",
+		"\ndana (U0DEF) at 1700000000.123:\nthe A table moved to the new bucket\n",
+		"## The message\n\nMessage in thread " + threadKey + " from U0ABC at 1700000001.000:\n\n<@UBOT> please import it\n"}
+	at := 0
+	for _, want := range sections {
+		i := strings.Index(prompt[at:], want)
+		if i < 0 {
+			t.Fatalf("prompt = %q, want %q in it after offset %d", prompt, want, at)
+		}
+		at += i + len(want)
+	}
+	if got := inboxRow(w, "m1"); got != "delivered" {
+		t.Errorf("inbox row = %q, want delivered", got)
+	}
+}
+
 func TestInboxReopensAKnownThreadWithItsSummariesWhenTheAgentIsGone(t *testing.T) {
 	w := threadWorld(t, "")
 	if out := w.inbox(w.event("m1", "first", "ctx")); out.code != 0 {
